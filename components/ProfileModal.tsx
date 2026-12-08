@@ -35,6 +35,7 @@ export interface UserProfile {
   bhabhiCount?: number;
   guestGamesPlayed?: number;
   hasPassword?: boolean;
+  isVerified?: boolean;
 }
 
 const MALE_AVATARS = [
