@@ -66,13 +66,11 @@ export const CARD_STYLE_OPTIONS: {
 
 interface AuthGateProps {
   onGoogleLogin: () => void;
-  onFacebookLogin: () => void;
   onGuestContinue: () => void;
 }
 
 export const AuthGate: React.FC<AuthGateProps> = ({
   onGoogleLogin,
-  onFacebookLogin,
   onGuestContinue,
 }) => {
   return (
@@ -104,20 +102,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               Continue with Google
             </span>
             <ChevronRight className="w-4 h-4 text-slate-500" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onFacebookLogin}
-            className="w-full flex items-center justify-between px-4 py-3 rounded-xl bg-[#1877F2] text-white font-medium text-sm hover:bg-[#166fe5] transition-colors"
-          >
-            <span className="flex items-center gap-3">
-              <span className="w-5 h-5 rounded-full bg-white/20 flex items-center justify-center text-xs font-bold">
-                f
-              </span>
-              Continue with Facebook
-            </span>
-            <ChevronRight className="w-4 h-4 text-white/80" />
           </button>
 
           <div className="relative py-2">

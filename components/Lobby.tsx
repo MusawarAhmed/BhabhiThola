@@ -309,27 +309,6 @@ export const Lobby: React.FC<LobbyProps> = ({ playerId, onJoinRoom }) => {
     }).catch(() => {});
   };
 
-  const handleFacebookLogin = () => {
-    const fbProfile: UserProfile = {
-      id: 'fb_' + Math.random().toString(36).substring(2, 10),
-      alias: 'Facebook Player',
-      avatarUrl: '/avatars/male_m1.jpg',
-      gender: 'male',
-      authProvider: 'facebook',
-      guestGamesPlayed: 0,
-      gamesPlayed: 0,
-      gamesWon: 0,
-      bhabhiCount: 0,
-      isVerified: true,
-    };
-    localStorage.setItem('bhabhi_user_profile', JSON.stringify(fbProfile));
-    localStorage.setItem('bhabhi_auth_chosen', 'facebook');
-    setPlayerName(fbProfile.alias);
-    setAvatarUrl(fbProfile.avatarUrl);
-    setAuthProvider('facebook');
-    setShowAuthGate(false);
-  };
-
   if (showAuthGate) {
     return (
       <AuthGate
@@ -337,7 +316,6 @@ export const Lobby: React.FC<LobbyProps> = ({ playerId, onJoinRoom }) => {
           localStorage.setItem('bhabhi_auth_chosen', 'google');
           window.location.href = '/api/auth/google/login';
         }}
-        onFacebookLogin={handleFacebookLogin}
         onGuestContinue={handleGuestContinue}
       />
     );
