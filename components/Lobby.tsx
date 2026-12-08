@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { DeckType } from '@/lib/types/game';
 import { ProfileModal, UserProfile } from './ProfileModal';
+import { AuthGate, TableCustomizer } from './StartFlow';
 import { useTheme } from '@/lib/theme/theme-context';
 import { LANGUAGE_LABELS } from '@/lib/i18n';
 
@@ -44,7 +45,8 @@ export const Lobby: React.FC<LobbyProps> = ({ playerId, onJoinRoom }) => {
   const [maxPlayers, setMaxPlayers] = useState<number>(4);
   const [showRules, setShowRules] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
-  const [authProvider, setAuthProvider] = useState<'guest' | 'google' | 'phone' | 'email'>('guest');
+  const [showAuthGate, setShowAuthGate] = useState(false);
+  const [authProvider, setAuthProvider] = useState<'guest' | 'google' | 'facebook' | 'phone' | 'email'>('guest');
   const [guestGamesPlayed, setGuestGamesPlayed] = useState<number>(0);
   const [forceAuthModal, setForceAuthModal] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
@@ -56,9 +58,14 @@ export const Lobby: React.FC<LobbyProps> = ({ playerId, onJoinRoom }) => {
   const [isCheckingCode, setIsCheckingCode] = useState(false);
   const checkTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Load saved profile on mount or create unique Guest-675577
+  // Load saved profile on mount or show AuthGate
   useEffect(() => {
+    const authChosen = localStorage.getItem('bhabhi_auth_chosen');
     const stored = localStorage.getItem('bhabhi_user_profile');
+    if (!authChosen && !stored) {
+      setShowAuthGate(true);
+      return;
+    }
     if (stored) {
       try {
         const parsed = JSON.parse(stored) as UserProfile;
@@ -263,6 +270,78 @@ export const Lobby: React.FC<LobbyProps> = ({ playerId, onJoinRoom }) => {
       setIsJoining(false);
     }
   };
+
+  const handleGuestContinue = () => {
+    const randomNum = Math.floor(100000 + Math.random() * 900000);
+    const guestAlias = `Guest-${randomNum}`;
+    const randGender = Math.random() > 0.5 ? 'male' : 'female';
+    const randAvatar = `/avatars/${randGender}_${randGender === 'male' ? 'm' : 'f'}${Math.floor(Math.random() * 8) + 1}.jpg`;
+    const initialProfile: UserProfile = {
+      id: playerId || 'guest_' + Math.random().toString(36).substring(2, 9),
+      alias: guestAlias,
+      avatarUrl: randAvatar,
+      gender: randGender,
+      authProvider: 'guest',
+      guestGamesPlayed: 0,
+      gamesPlayed: 0,
+      gamesWon: 0,
+      bhabhiCount: 0,
+    };
+    localStorage.setItem('bhabhi_user_profile', JSON.stringify(initialProfile));
+    localStorage.setItem('bhabhi_auth_chosen', 'guest');
+    setPlayerName(guestAlias);
+    setAvatarUrl(randAvatar);
+    setGender(randGender);
+    setAuthProvider('guest');
+    setGuestGamesPlayed(0);
+    setShowAuthGate(false);
+
+    fetch('/api/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'GUEST_LOGIN',
+        userId: initialProfile.id,
+        alias: guestAlias,
+        avatarUrl: randAvatar,
+        gender: randGender,
+      }),
+    }).catch(() => {});
+  };
+
+  const handleFacebookLogin = () => {
+    const fbProfile: UserProfile = {
+      id: 'fb_' + Math.random().toString(36).substring(2, 10),
+      alias: 'Facebook Player',
+      avatarUrl: '/avatars/male_m1.jpg',
+      gender: 'male',
+      authProvider: 'facebook',
+      guestGamesPlayed: 0,
+      gamesPlayed: 0,
+      gamesWon: 0,
+      bhabhiCount: 0,
+      isVerified: true,
+    };
+    localStorage.setItem('bhabhi_user_profile', JSON.stringify(fbProfile));
+    localStorage.setItem('bhabhi_auth_chosen', 'facebook');
+    setPlayerName(fbProfile.alias);
+    setAvatarUrl(fbProfile.avatarUrl);
+    setAuthProvider('facebook');
+    setShowAuthGate(false);
+  };
+
+  if (showAuthGate) {
+    return (
+      <AuthGate
+        onGoogleLogin={() => {
+          localStorage.setItem('bhabhi_auth_chosen', 'google');
+          window.location.href = '/api/auth/google/login';
+        }}
+        onFacebookLogin={handleFacebookLogin}
+        onGuestContinue={handleGuestContinue}
+      />
+    );
+  }
 
   return (
     <div className={`min-h-[100dvh] bg-gradient-to-b ${theme.bgGradient} text-slate-100 flex flex-col justify-between p-2 sm:p-4 md:p-8 transition-colors duration-500 overflow-x-hidden`}>
@@ -504,41 +583,9 @@ export const Lobby: React.FC<LobbyProps> = ({ playerId, onJoinRoom }) => {
             </div>
           </div>
 
-          {/* Deck Configuration Selector */}
+          {/* Game Type, Table Style & Card Style Selector */}
           <div className="mb-5 sm:mb-6">
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="text-[11px] sm:text-xs uppercase tracking-wider text-casino-gold font-semibold flex items-center gap-1.5">
-                <Layers className="w-3.5 h-3.5 text-casino-gold" />
-                <span>Deck Configuration</span>
-              </label>
-              <span className="text-[10px] text-slate-400 font-mono">
-                {deckType === 'double' ? '104 Cards' : '52 Cards'}
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-2 bg-slate-950/90 p-1 rounded-xl border border-slate-700/80">
-              <button
-                type="button"
-                onClick={() => setDeckType('single')}
-                className={`py-2 px-2 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 transition ${
-                  deckType === 'single'
-                    ? 'bg-gradient-to-r from-casino-goldDark to-casino-gold text-slate-950 shadow-gold font-bold'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <span className="truncate">🃏 {t.deckTypeSingle}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setDeckType('double')}
-                className={`py-2 px-2 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 transition ${
-                  deckType === 'double'
-                    ? 'bg-gradient-to-r from-casino-goldDark to-casino-gold text-slate-950 shadow-gold font-bold'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <span className="truncate">🂠 {t.deckTypeDouble}</span>
-              </button>
-            </div>
+            <TableCustomizer deckType={deckType} onDeckTypeChange={setDeckType} />
           </div>
 
           {/* Action Tabs / Buttons */}

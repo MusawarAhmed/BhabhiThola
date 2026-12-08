@@ -232,17 +232,13 @@ export function getNextClockwiseLead(
   if (eligible.length === 1) return eligible[0].id;
 
   const sortedBySeat = [...allPlayers].sort((a, b) => a.seat - b.seat);
-  const total = sortedBySeat.length;
-
-  for (let offset = 1; offset <= total; offset++) {
-    const candidateSeat = (fromSeat + offset) % total;
-    const candidate = sortedBySeat.find((p) => p.seat === candidateSeat);
-    if (candidate && !candidate.isSafe && candidate.cardCount > 0) {
-      return candidate.id;
-    }
+  const afterSeat = sortedBySeat.filter((p) => p.seat > fromSeat && !p.isSafe && p.cardCount > 0);
+  if (afterSeat.length > 0) {
+    return afterSeat[0].id;
   }
 
-  return eligible[0].id;
+  const wrapped = sortedBySeat.filter((p) => !p.isSafe && p.cardCount > 0);
+  return wrapped.length > 0 ? wrapped[0].id : eligible[0].id;
 }
 
 /**
@@ -329,8 +325,8 @@ export function getSmartBotMove(
       return sortedMatching[0];
     }
 
-    // Subcase A2: No Thola yet, and bot is the LAST player to play
-    if (isLastPlayer) {
+    // Subcase A2: Trick 1 (no Thola possible) OR bot is the LAST player to play
+    if (isFirstTrickOfGame || isLastPlayer) {
       // Trick is 100% safe! Discard highest card safely
       return sortedMatching[sortedMatching.length - 1];
     }

@@ -26,7 +26,7 @@ export interface UserProfile {
   alias: string;
   avatarUrl: string;
   gender: 'male' | 'female';
-  authProvider: 'guest' | 'google' | 'phone' | 'email';
+  authProvider: 'guest' | 'google' | 'facebook' | 'phone' | 'email';
   identifier?: string;
   email?: string;
   phone?: string;

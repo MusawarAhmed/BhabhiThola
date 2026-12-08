@@ -601,13 +601,11 @@ export class RoomManager {
       if (nextCandidates.length > 0) {
         const allList = Array.from(session.playersPrivate.values()).sort((a, b) => a.seat - b.seat);
         const currentSeat = player.seat;
-        for (let off = 1; off <= allList.length; off++) {
-          const candidate = allList.find((p) => p.seat === (currentSeat + off) % allList.length);
-          if (candidate && nextCandidates.some((nc) => nc.id === candidate.id)) {
-            nextId = candidate.id;
-            break;
-          }
-        }
+        const nextAfter = allList.find(
+          (p) => p.seat > currentSeat && nextCandidates.some((nc) => nc.id === p.id)
+        );
+        const nextWrapped = allList.find((p) => nextCandidates.some((nc) => nc.id === p.id));
+        nextId = (nextAfter || nextWrapped)?.id || null;
       }
 
       if (!nextId) {
@@ -646,7 +644,7 @@ export class RoomManager {
       }
 
       const eligibleCount = Array.from(session.playersPrivate.values()).filter(
-        (p) => !p.isSafe || session.state.currentTrick.some((tc) => tc.playerId === p.id)
+        (p) => (!p.isSafe && p.cards.length > 0) || session.state.currentTrick.some((tc) => tc.playerId === p.id)
       ).length;
 
       // Use the strategic, highly trained Bhabhi Thola Bot Engine!
