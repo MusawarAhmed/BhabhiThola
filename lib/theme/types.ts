@@ -22,18 +22,54 @@ export type CardBackStyle =
 
 export type SiteLanguage = 'en' | 'ur' | 'hi' | 'pa' | 'ar' | 'es';
 
+export type CardFinishStyle = 'linen' | 'foil-edge' | 'matte';
+export type FeltMarkingStyle = 'classic' | 'ornate' | 'clean';
+
+export interface CardCustomOverride {
+  rank?: string;
+  suitSymbol?: string;
+  styleVariant?: 'classic' | 'ornate' | 'art-deco' | 'minimal' | 'crowned';
+  showBorder?: boolean;
+  borderStyle?: 'double' | 'hairline' | 'filigree' | 'none';
+  tint?: string;
+  cardFaceColor?: string;
+  scale?: number;
+  offsetX?: number;
+  offsetY?: number;
+}
+
 export interface CardDesignSettings {
   deckStyle: CardDeckStyle;
   backStyle: CardBackStyle;
   cornerRankSize: 'normal' | 'large';
   courtArtStyle: 'vintage-illustrated' | 'minimal-vector';
+  cardFinish?: CardFinishStyle;
+  fourColorSuits?: boolean;
+  customOverrides?: Record<string, CardCustomOverride>;
 }
 
+export const CARD_BACK_OPTIONS: {
+  id: CardBackStyle;
+  name: string;
+  subtitle: string;
+}[] = [
+  { id: 'vintage-navy-cartouche', name: 'Navy Cartouche', subtitle: 'Gold Guilloché' },
+  { id: 'noir-art-deco', name: 'Noir Labyrinth', subtitle: 'Art Deco Gold' },
+  { id: 'mughal-lattice', name: 'Mughal Jaali', subtitle: 'Royal Lattice' },
+  { id: 'sapphire-baroque', name: 'Sapphire Crest', subtitle: 'Ice Baroque' },
+  { id: 'obsidian-mandala', name: 'Obsidian Mandala', subtitle: 'Crown Foil' },
+  { id: 'lattice-pattern', name: 'Classic Weave', subtitle: 'Bavarian Blue' },
+  { id: 'imperial-ruby', name: 'Imperial Ruby', subtitle: 'Crimson Velvet' },
+  { id: 'cyber-holo', name: 'Cyber Prism', subtitle: 'Neon Cyan' },
+];
+
 export const DEFAULT_CARD_DESIGN: CardDesignSettings = {
-  deckStyle: 'noir-gold',
-  backStyle: 'noir-art-deco',
+  deckStyle: 'vintage-ivory',
+  backStyle: 'vintage-navy-cartouche',
   cornerRankSize: 'normal',
   courtArtStyle: 'vintage-illustrated',
+  cardFinish: 'linen',
+  fourColorSuits: false,
 };
 
 export const DEFAULT_SITE_LANGUAGE: SiteLanguage = 'en';
@@ -60,6 +96,8 @@ export interface AnimationSettings {
   ambientGlow: 'subtle' | 'vibrant' | 'cinematic';
   cardLanding: 'perspective-tilt' | 'spring-bounce' | 'flat-snap';
   soundPack: 'classic-vegas' | 'minimal-bell' | 'muted';
+  parlorLabel?: string;
+  feltMarkingStyle?: FeltMarkingStyle;
 }
 
 export interface SiteEvent {
@@ -174,6 +212,8 @@ export const DEFAULT_ANIMATION_SETTINGS: AnimationSettings = {
   ambientGlow: 'vibrant',
   cardLanding: 'perspective-tilt',
   soundPack: 'classic-vegas',
+  parlorLabel: 'BHABHI THOLA · GRAND PARLOR',
+  feltMarkingStyle: 'classic',
 };
 
 export const DEFAULT_SITE_EVENT: SiteEvent = {
@@ -184,3 +224,44 @@ export const DEFAULT_SITE_EVENT: SiteEvent = {
   glowColor: 'gold',
   isActive: true,
 };
+
+export function getEventBannerTheme(glowColor: SiteEvent['glowColor'] = 'gold') {
+  switch (glowColor) {
+    case 'emerald':
+      return {
+        wrap: 'bg-gradient-to-r from-emerald-500/15 via-teal-500/20 to-emerald-500/15 border-emerald-400/40 text-emerald-200',
+        badge: 'bg-emerald-400 text-slate-950',
+        sub: 'text-emerald-100/75',
+        accent: 'text-emerald-300',
+      };
+    case 'rose':
+      return {
+        wrap: 'bg-gradient-to-r from-rose-500/15 via-pink-500/20 to-rose-500/15 border-rose-400/40 text-rose-200',
+        badge: 'bg-rose-400 text-slate-950',
+        sub: 'text-rose-100/75',
+        accent: 'text-rose-300',
+      };
+    case 'cyan':
+      return {
+        wrap: 'bg-gradient-to-r from-cyan-500/15 via-sky-500/20 to-cyan-500/15 border-cyan-400/40 text-cyan-200',
+        badge: 'bg-cyan-400 text-slate-950',
+        sub: 'text-cyan-100/75',
+        accent: 'text-cyan-300',
+      };
+    case 'purple':
+      return {
+        wrap: 'bg-gradient-to-r from-purple-500/15 via-fuchsia-500/20 to-purple-500/15 border-purple-400/40 text-purple-200',
+        badge: 'bg-purple-400 text-slate-950',
+        sub: 'text-purple-100/75',
+        accent: 'text-purple-300',
+      };
+    case 'gold':
+    default:
+      return {
+        wrap: 'bg-gradient-to-r from-amber-500/15 via-yellow-500/20 to-amber-500/15 border-amber-400/35 text-amber-200',
+        badge: 'bg-amber-400 text-slate-950',
+        sub: 'text-amber-100/75',
+        accent: 'text-amber-300',
+      };
+  }
+}

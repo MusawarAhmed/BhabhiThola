@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
-import { db, sql, ensureTablesExist } from '@/lib/db';
-import { siteSettings, users, rooms, type DbSiteSetting } from '@/lib/db/schema';
-import { eq, sql as dSql } from 'drizzle-orm';
+import { db, ensureTablesExist } from '@/lib/db';
+import { siteSettings, users, rooms } from '@/lib/db/schema';
+import { sql as dSql } from 'drizzle-orm';
 import {
   ThemeId,
   DEFAULT_ANIMATION_SETTINGS,
@@ -12,10 +12,24 @@ import {
   CardDesignSettings,
   SiteLanguage,
 } from '@/lib/theme/types';
+import {
+  ADMIN_SESSION_COOKIE,
+  attachSessionCookie,
+  clearSessionCookie,
+  extractTokenFromRequest,
+  hashPasswordScrypt,
+  signSessionToken,
+  timingSafeStringEqual,
+  verifyPasswordScrypt,
+  verifySessionToken,
+} from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
 
-const ADMIN_PASSKEY = process.env.ADMIN_PASSKEY || 'admin777';
+declare global {
+  // eslint-disable-next-line no-var
+  var __bhabhi_admin_passkey_hash: string | undefined;
+}
 
 // Server in-memory settings cache
 let cachedThemeId: ThemeId = 'emerald';
@@ -23,8 +37,154 @@ let cachedAnimationSettings = DEFAULT_ANIMATION_SETTINGS;
 let cachedActiveEvent = DEFAULT_SITE_EVENT;
 let cachedCardDesign: CardDesignSettings = DEFAULT_CARD_DESIGN;
 let cachedLanguage: SiteLanguage = DEFAULT_SITE_LANGUAGE;
+let cachedUpdatedAt = Date.now();
 
-export async function GET() {
+const VALID_DECK_STYLES = new Set([
+  'noir-gold',
+  'mughal-gold',
+  'vintage-ivory',
+  'midnight-sapphire',
+  'obsidian-gold',
+  'classic-bicycle',
+  'royal-gold',
+  'cyber-neon',
+]);
+
+const VALID_BACK_STYLES = new Set([
+  'noir-art-deco',
+  'mughal-lattice',
+  'vintage-navy-cartouche',
+  'sapphire-baroque',
+  'obsidian-mandala',
+  'lattice-pattern',
+  'imperial-ruby',
+  'cyber-holo',
+]);
+
+const VALID_LANGUAGES = new Set(['en', 'ur', 'hi', 'pa', 'ar', 'es']);
+const VALID_CARD_FINISHES = new Set(['linen', 'foil-edge', 'matte']);
+const VALID_FELT_MARKINGS = new Set(['classic', 'ornate', 'clean']);
+
+function sanitizeCardDesign(raw: any): CardDesignSettings {
+  return {
+    deckStyle: VALID_DECK_STYLES.has(raw?.deckStyle) ? raw.deckStyle : DEFAULT_CARD_DESIGN.deckStyle,
+    backStyle: VALID_BACK_STYLES.has(raw?.backStyle) ? raw.backStyle : DEFAULT_CARD_DESIGN.backStyle,
+    cornerRankSize: raw?.cornerRankSize === 'large' ? 'large' : 'normal',
+    courtArtStyle: raw?.courtArtStyle === 'minimal-vector' ? 'minimal-vector' : 'vintage-illustrated',
+    cardFinish: VALID_CARD_FINISHES.has(raw?.cardFinish) ? raw.cardFinish : 'linen',
+    fourColorSuits: Boolean(raw?.fourColorSuits),
+  };
+}
+
+function sanitizeAnimationSettings(raw: any) {
+  const dealStyle =
+    raw?.dealStyle === 'casino-pitch' || raw?.dealStyle === 'tactile-snap'
+      ? raw.dealStyle
+      : 'smooth-ribbon';
+  const ambientGlow =
+    raw?.ambientGlow === 'subtle' || raw?.ambientGlow === 'cinematic'
+      ? raw.ambientGlow
+      : 'vibrant';
+  const cardLanding =
+    raw?.cardLanding === 'spring-bounce' || raw?.cardLanding === 'flat-snap'
+      ? raw.cardLanding
+      : 'perspective-tilt';
+  const soundPack =
+    raw?.soundPack === 'minimal-bell' || raw?.soundPack === 'muted'
+      ? raw.soundPack
+      : 'classic-vegas';
+  const feltMarkingStyle = VALID_FELT_MARKINGS.has(raw?.feltMarkingStyle)
+    ? raw.feltMarkingStyle
+    : 'classic';
+  const rawLabel = typeof raw?.parlorLabel === 'string' ? raw.parlorLabel : '';
+  const cleanedLabel =
+    rawLabel
+      .replace(/[^\w\s·•\-&']/g, '')
+      .trim()
+      .slice(0, 36) || DEFAULT_ANIMATION_SETTINGS.parlorLabel;
+
+  return {
+    dealStyle,
+    ambientGlow,
+    cardLanding,
+    soundPack,
+    feltMarkingStyle,
+    parlorLabel: cleanedLabel,
+  };
+}
+
+function sanitizeEvent(raw: any) {
+  if (!raw || typeof raw !== 'object') return DEFAULT_SITE_EVENT;
+  const glowColor =
+    raw.glowColor === 'emerald' ||
+    raw.glowColor === 'rose' ||
+    raw.glowColor === 'cyan' ||
+    raw.glowColor === 'purple'
+      ? raw.glowColor
+      : 'gold';
+  return {
+    id: typeof raw.id === 'string' ? raw.id.slice(0, 48) : 'event_' + Date.now(),
+    title: typeof raw.title === 'string' ? raw.title.trim().slice(0, 90) : DEFAULT_SITE_EVENT.title,
+    tag: typeof raw.tag === 'string' ? raw.tag.trim().slice(0, 20) : DEFAULT_SITE_EVENT.tag,
+    description:
+      typeof raw.description === 'string'
+        ? raw.description.trim().slice(0, 180)
+        : DEFAULT_SITE_EVENT.description,
+    glowColor,
+    isActive: Boolean(raw.isActive),
+    linkText: typeof raw.linkText === 'string' ? raw.linkText.trim().slice(0, 24) : 'JOIN TABLE',
+  };
+}
+
+async function getStoredAdminPasskeyHash(): Promise<string | null> {
+  if (globalThis.__bhabhi_admin_passkey_hash) {
+    return globalThis.__bhabhi_admin_passkey_hash;
+  }
+  if (db) {
+    try {
+      const rows = await db.select().from(siteSettings);
+      const row = rows.find((r) => r.key === 'admin_passkey_hash');
+      if (row && row.value && typeof (row.value as any).hash === 'string') {
+        const storedHash: string = (row.value as any).hash;
+        globalThis.__bhabhi_admin_passkey_hash = storedHash;
+        return storedHash;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+async function verifyAdminCredential(candidate: string | null | undefined): Promise<{
+  ok: boolean;
+  needsSetup: boolean;
+}> {
+  const envPasskey = process.env.ADMIN_PASSKEY?.trim();
+  if (envPasskey) {
+    if (!candidate) return { ok: false, needsSetup: false };
+    return {
+      ok: timingSafeStringEqual(candidate, envPasskey),
+      needsSetup: false,
+    };
+  }
+
+  const storedHash = await getStoredAdminPasskeyHash();
+  if (!storedHash) {
+    return { ok: false, needsSetup: true };
+  }
+  if (!candidate) return { ok: false, needsSetup: false };
+  return {
+    ok: verifyPasswordScrypt(candidate, storedHash),
+    needsSetup: false,
+  };
+}
+
+function isAdminTokenAuthorized(req: Request): boolean {
+  const token = extractTokenFromRequest(req, ADMIN_SESSION_COOKIE);
+  const payload = verifySessionToken(token);
+  return Boolean(payload && payload.role === 'admin');
+}
+
+export async function GET(req: Request) {
   try {
     await ensureTablesExist();
 
@@ -47,27 +207,38 @@ export async function GET() {
           if (row.key === 'language' && row.value && (row.value as any).language) {
             cachedLanguage = (row.value as any).language;
           }
+          if (row.key === 'admin_passkey_hash' && row.value && typeof (row.value as any).hash === 'string') {
+            globalThis.__bhabhi_admin_passkey_hash = (row.value as any).hash;
+          }
         }
       } catch (dbErr) {
         console.warn('DB read settings fallback to cache:', dbErr);
       }
     }
 
-    // Quick System Stats
-    let totalUsers = 0;
-    let totalRooms = 0;
-    let totalGamesPlayed = 0;
+    const envPasskey = process.env.ADMIN_PASSKEY?.trim();
+    const storedHash = await getStoredAdminPasskeyHash();
+    const needsSetup = !envPasskey && !storedHash;
+    const isAdmin = isAdminTokenAuthorized(req);
 
-    if (db) {
-      try {
-        const [uCount] = await db.select({ count: dSql<number>`count(*)` }).from(users);
-        const [rCount] = await db.select({ count: dSql<number>`count(*)` }).from(rooms);
-        const [gSum] = await db.select({ sum: dSql<number>`coalesce(sum(games_played), 0)` }).from(users);
+    let stats: { totalUsers: number; totalRooms: number; totalGamesPlayed: number } | undefined;
+    if (isAdmin) {
+      let totalUsers = 0;
+      let totalRooms = 0;
+      let totalGamesPlayed = 0;
 
-        totalUsers = Number(uCount?.count || 0);
-        totalRooms = Number(rCount?.count || 0);
-        totalGamesPlayed = Number(gSum?.sum || 0);
-      } catch {}
+      if (db) {
+        try {
+          const [uCount] = await db.select({ count: dSql<number>`count(*)` }).from(users);
+          const [rCount] = await db.select({ count: dSql<number>`count(*)` }).from(rooms);
+          const [gSum] = await db.select({ sum: dSql<number>`coalesce(sum(games_played), 0)` }).from(users);
+
+          totalUsers = Number(uCount?.count || 0);
+          totalRooms = Number(rCount?.count || 0);
+          totalGamesPlayed = Number(gSum?.sum || 0);
+        } catch {}
+      }
+      stats = { totalUsers, totalRooms, totalGamesPlayed };
     }
 
     return NextResponse.json({
@@ -77,13 +248,14 @@ export async function GET() {
       activeEvent: cachedActiveEvent,
       cardDesign: cachedCardDesign,
       language: cachedLanguage,
-      stats: {
-        totalUsers,
-        totalRooms,
-        totalGamesPlayed,
+      updatedAt: cachedUpdatedAt,
+      adminAuthStatus: {
+        isAdmin,
+        needsSetup,
       },
+      ...(stats ? { stats } : {}),
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json({
       success: true,
       themeId: cachedThemeId,
@@ -91,37 +263,113 @@ export async function GET() {
       activeEvent: cachedActiveEvent,
       cardDesign: cachedCardDesign,
       language: cachedLanguage,
-      stats: { totalUsers: 0, totalRooms: 0, totalGamesPlayed: 0 },
+      updatedAt: cachedUpdatedAt,
+      adminAuthStatus: {
+        isAdmin: false,
+        needsSetup: !process.env.ADMIN_PASSKEY && !globalThis.__bhabhi_admin_passkey_hash,
+      },
     });
   }
 }
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json().catch(() => ({}));
-    const passkey = req.headers.get('x-admin-key') || body.adminPasskey;
-
-    // Verify admin passkey
-    if (passkey !== ADMIN_PASSKEY && body.action !== 'VERIFY_KEY') {
-      return NextResponse.json({ success: false, error: 'Unauthorized: Invalid Admin Passkey' }, { status: 401 });
-    }
-
-    if (body.action === 'VERIFY_KEY') {
-      if (passkey === ADMIN_PASSKEY) {
-        return NextResponse.json({ success: true, message: 'Admin authenticated' });
-      }
-      return NextResponse.json({ success: false, error: 'Incorrect Passkey. Use default: admin777' }, { status: 401 });
-    }
-
     await ensureTablesExist();
+    const body = await req.json().catch(() => ({}));
+    const action = body.action;
+
+    if (action === 'ADMIN_LOGOUT') {
+      const res = NextResponse.json({ success: true, message: 'Director studio locked.' });
+      clearSessionCookie(res, req, ADMIN_SESSION_COOKIE);
+      return res;
+    }
+
+    // First-run Director Passkey initialization (only allowed when no env passkey & no configured passkey exist)
+    if (action === 'SETUP_ADMIN_PASSKEY') {
+      const envPasskey = process.env.ADMIN_PASSKEY?.trim();
+      const existingHash = await getStoredAdminPasskeyHash();
+      if (envPasskey || existingHash) {
+        return NextResponse.json(
+          { success: false, error: 'Director passkey is already configured.' },
+          { status: 403 }
+        );
+      }
+
+      const passkey = typeof body.passkey === 'string' ? body.passkey.trim() : '';
+      if (passkey.length < 8) {
+        return NextResponse.json(
+          { success: false, error: 'Passkey must be at least 8 characters long.' },
+          { status: 400 }
+        );
+      }
+
+      const hash = hashPasswordScrypt(passkey);
+      globalThis.__bhabhi_admin_passkey_hash = hash;
+
+      if (db) {
+        try {
+          await db
+            .insert(siteSettings)
+            .values({ key: 'admin_passkey_hash', value: { hash }, updatedAt: new Date() })
+            .onConflictDoUpdate({
+              target: siteSettings.key,
+              set: { value: { hash }, updatedAt: new Date() },
+            });
+        } catch (dbErr) {
+          console.warn('DB save admin passkey hash warning:', dbErr);
+        }
+      }
+
+      const token = signSessionToken('admin_director', 'passkey', 'admin', 60 * 60 * 12);
+      const res = NextResponse.json({
+        success: true,
+        adminToken: token,
+        message: 'Director passkey initialized.',
+      });
+      attachSessionCookie(res, req, ADMIN_SESSION_COOKIE, token, 60 * 60 * 12);
+      return res;
+    }
+
+    const candidatePasskey = req.headers.get('x-admin-key') || body.adminPasskey;
+
+    if (action === 'VERIFY_KEY') {
+      const check = await verifyAdminCredential(candidatePasskey);
+      if (check.needsSetup) {
+        return NextResponse.json(
+          { success: false, needsSetup: true, error: 'Set an administrator passkey to initialize the studio.' },
+          { status: 403 }
+        );
+      }
+      if (check.ok) {
+        const token = signSessionToken('admin_director', 'passkey', 'admin', 60 * 60 * 12);
+        const res = NextResponse.json({
+          success: true,
+          adminToken: token,
+          message: 'Admin authenticated',
+        });
+        attachSessionCookie(res, req, ADMIN_SESSION_COOKIE, token, 60 * 60 * 12);
+        return res;
+      }
+      return NextResponse.json({ success: false, error: 'Invalid administrator passkey.' }, { status: 401 });
+    }
+
+    // All mutations require either a valid signed admin session token OR valid passkey credential
+    const hasValidSession = isAdminTokenAuthorized(req);
+    if (!hasValidSession) {
+      const check = await verifyAdminCredential(candidatePasskey);
+      if (!check.ok) {
+        return NextResponse.json({ success: false, error: 'Unauthorized: Administrator sign-in required' }, { status: 401 });
+      }
+    }
 
     // 1. UPDATE THEME
-    if (body.action === 'UPDATE_THEME') {
+    if (action === 'UPDATE_THEME') {
       const newThemeId = body.themeId as ThemeId;
       if (!CASINO_THEMES[newThemeId]) {
         return NextResponse.json({ success: false, error: 'Invalid theme ID' }, { status: 400 });
       }
       cachedThemeId = newThemeId;
+      cachedUpdatedAt = Date.now();
 
       if (db) {
         try {
@@ -137,13 +385,14 @@ export async function POST(req: Request) {
         }
       }
 
-      return NextResponse.json({ success: true, themeId: newThemeId });
+      return NextResponse.json({ success: true, themeId: newThemeId, updatedAt: cachedUpdatedAt });
     }
 
     // 2. UPDATE ANIMATIONS
-    if (body.action === 'UPDATE_ANIMATIONS') {
-      const newSettings = body.animationSettings;
+    if (action === 'UPDATE_ANIMATIONS') {
+      const newSettings = sanitizeAnimationSettings(body.animationSettings);
       cachedAnimationSettings = newSettings;
+      cachedUpdatedAt = Date.now();
 
       if (db) {
         try {
@@ -159,13 +408,14 @@ export async function POST(req: Request) {
         }
       }
 
-      return NextResponse.json({ success: true, animationSettings: newSettings });
+      return NextResponse.json({ success: true, animationSettings: newSettings, updatedAt: cachedUpdatedAt });
     }
 
     // 3. UPDATE EVENT BANNER
-    if (body.action === 'UPDATE_EVENT') {
-      const newEvent = body.event;
+    if (action === 'UPDATE_EVENT') {
+      const newEvent = sanitizeEvent(body.event);
       cachedActiveEvent = newEvent;
+      cachedUpdatedAt = Date.now();
 
       if (db) {
         try {
@@ -181,13 +431,14 @@ export async function POST(req: Request) {
         }
       }
 
-      return NextResponse.json({ success: true, activeEvent: newEvent });
+      return NextResponse.json({ success: true, activeEvent: newEvent, updatedAt: cachedUpdatedAt });
     }
 
     // 4. UPDATE CARD DESIGN
-    if (body.action === 'UPDATE_CARD_DESIGN') {
-      const newDesign = body.cardDesign;
+    if (action === 'UPDATE_CARD_DESIGN') {
+      const newDesign = sanitizeCardDesign(body.cardDesign);
       cachedCardDesign = newDesign;
+      cachedUpdatedAt = Date.now();
 
       if (db) {
         try {
@@ -203,13 +454,14 @@ export async function POST(req: Request) {
         }
       }
 
-      return NextResponse.json({ success: true, cardDesign: newDesign });
+      return NextResponse.json({ success: true, cardDesign: newDesign, updatedAt: cachedUpdatedAt });
     }
 
     // 5. UPDATE SITE LANGUAGE
-    if (body.action === 'UPDATE_LANGUAGE') {
-      const newLang = body.language as SiteLanguage;
+    if (action === 'UPDATE_LANGUAGE') {
+      const newLang = VALID_LANGUAGES.has(body.language) ? (body.language as SiteLanguage) : DEFAULT_SITE_LANGUAGE;
       cachedLanguage = newLang;
+      cachedUpdatedAt = Date.now();
 
       if (db) {
         try {
@@ -225,18 +477,19 @@ export async function POST(req: Request) {
         }
       }
 
-      return NextResponse.json({ success: true, language: newLang });
+      return NextResponse.json({ success: true, language: newLang, updatedAt: cachedUpdatedAt });
     }
 
     // 6. UPDATE ALL SETTINGS IN ONE MASTER SAVE (Global Apply)
-    if (body.action === 'UPDATE_ALL_SETTINGS') {
+    if (action === 'UPDATE_ALL_SETTINGS') {
       const { themeId, animationSettings, activeEvent, cardDesign, language } = body;
 
       if (themeId && CASINO_THEMES[themeId as ThemeId]) cachedThemeId = themeId;
-      if (animationSettings) cachedAnimationSettings = animationSettings;
-      if (activeEvent !== undefined) cachedActiveEvent = activeEvent;
-      if (cardDesign) cachedCardDesign = cardDesign;
-      if (language) cachedLanguage = language;
+      if (animationSettings) cachedAnimationSettings = sanitizeAnimationSettings(animationSettings);
+      if (activeEvent !== undefined) cachedActiveEvent = sanitizeEvent(activeEvent);
+      if (cardDesign) cachedCardDesign = sanitizeCardDesign(cardDesign);
+      if (language && VALID_LANGUAGES.has(language)) cachedLanguage = language;
+      cachedUpdatedAt = Date.now();
 
       if (db) {
         try {
@@ -269,13 +522,14 @@ export async function POST(req: Request) {
         activeEvent: cachedActiveEvent,
         cardDesign: cachedCardDesign,
         language: cachedLanguage,
-        message: 'All settings updated and broadcasted globally',
+        updatedAt: cachedUpdatedAt,
+        message: 'All settings updated and synchronized.',
       });
     }
 
     return NextResponse.json({ success: false, error: 'Unknown action' }, { status: 400 });
   } catch (err: any) {
     console.error('Admin settings POST error:', err);
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'Failed to update studio settings' }, { status: 500 });
   }
 }

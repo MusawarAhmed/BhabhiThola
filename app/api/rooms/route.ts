@@ -1,8 +1,6 @@
 import { NextResponse } from 'next/server';
 import { RoomManager, activeRooms } from '@/lib/game/room-manager';
 import { db } from '@/lib/db';
-import { rooms } from '@/lib/db/schema';
-import { eq } from 'drizzle-orm';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,8 +9,8 @@ export async function POST(req: Request) {
     const body = await req.json().catch(() => ({}));
     const action = body.action;
 
-    // Handle Profile updates from modal while in game
     if (action === 'UPDATE_PROFILE' && body.roomId && body.playerId) {
+      await RoomManager.ensureSession(body.roomId);
       const state = RoomManager.updatePlayerProfile(
         body.roomId,
         body.playerId,
@@ -22,34 +20,60 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: true, state });
     }
 
-    // Handle Max Players update
     if (action === 'SET_MAX_PLAYERS' && body.roomId && body.playerId && body.maxPlayers) {
-      const state = RoomManager.setMaxPlayers(
+      const res = await RoomManager.setMaxPlayers(
         body.roomId,
         body.playerId,
-        body.maxPlayers
+        Number(body.maxPlayers)
       );
-      return NextResponse.json({ success: true, state });
+      return NextResponse.json(res, { status: res.success ? 200 : 403 });
     }
 
-    const roomCode = body.roomCode || Math.random().toString(36).substring(2, 8).toUpperCase();
+    const roomCode = (
+      body.roomCode || Math.random().toString(36).substring(2, 8)
+    )
+      .toString()
+      .trim()
+      .toUpperCase();
     const roomId = 'room_' + roomCode.toLowerCase();
     const playerId = body.playerId;
     const playerName = body.playerName || 'Player';
     const avatarUrl = body.avatarUrl;
-    const maxPlayers = body.maxPlayers && body.maxPlayers >= 2 && body.maxPlayers <= 8 ? body.maxPlayers : 4;
+    const maxPlayers =
+      body.maxPlayers && Number(body.maxPlayers) >= 2 && Number(body.maxPlayers) <= 8
+        ? Number(body.maxPlayers)
+        : 4;
 
     const session = await RoomManager.ensureSession(roomId, roomCode, maxPlayers);
-    if (body.deckType === 'double' || body.deckType === 'single') {
-      session.state.deckType = body.deckType;
-    }
-    if (maxPlayers) {
+    if (session.playersPrivate.size === 0) {
+      if (body.deckType === 'double' || body.deckType === 'single') {
+        session.state.deckType = body.deckType;
+      }
+      if (body.botSpeed && ['fast', 'normal', 'relaxed'].includes(body.botSpeed)) {
+        session.state.botSpeed = body.botSpeed;
+      }
+      if (body.botDifficulty && ['novice', 'pro', 'shark'].includes(body.botDifficulty)) {
+        session.state.botDifficulty = body.botDifficulty;
+      }
+      if (
+        typeof body.turnSecondsLimit === 'number' &&
+        [0, 15, 30].includes(body.turnSecondsLimit)
+      ) {
+        session.state.turnSecondsLimit = body.turnSecondsLimit;
+      }
       session.state.maxPlayers = maxPlayers;
     }
 
     let playerState = session.state;
     if (playerId) {
-      playerState = RoomManager.registerPlayer(roomId, playerId, playerName, avatarUrl);
+      const joinRes = RoomManager.joinOrReconnectPlayer(roomId, playerId, playerName, avatarUrl);
+      if (!joinRes.success) {
+        return NextResponse.json(
+          { success: false, error: joinRes.error },
+          { status: 403 }
+        );
+      }
+      playerState = joinRes.state;
     }
 
     await RoomManager.persistToDb(session);
@@ -68,13 +92,11 @@ export async function POST(req: Request) {
 export async function GET(req: Request) {
   const url = new URL(req.url);
 
-  // 1. Room Code Auto-Detection endpoint for Lobby
   const checkCode = url.searchParams.get('checkCode');
   if (checkCode) {
     const cleanCode = checkCode.trim().toUpperCase();
     const testRoomId = 'room_' + cleanCode.toLowerCase();
-    
-    // Check in-memory or load from Neon DB
+
     let session = activeRooms.get(testRoomId) || activeRooms.get(cleanCode);
     if (!session && db) {
       session = (await RoomManager.loadSessionFromDb(cleanCode)) || undefined;
@@ -100,7 +122,6 @@ export async function GET(req: Request) {
     });
   }
 
-  // 2. Standard Room State / Registration endpoint
   const roomId = url.searchParams.get('roomId');
   const playerId = url.searchParams.get('playerId');
   const playerName = url.searchParams.get('playerName');
@@ -114,7 +135,14 @@ export async function GET(req: Request) {
 
   let state = session.state;
   if (playerId && playerName) {
-    state = RoomManager.registerPlayer(roomId, playerId, playerName, avatarUrl);
+    const joinRes = RoomManager.joinOrReconnectPlayer(roomId, playerId, playerName, avatarUrl);
+    if (!joinRes.success) {
+      return NextResponse.json(
+        { success: false, error: joinRes.error },
+        { status: 403 }
+      );
+    }
+    state = joinRes.state;
   } else if (playerId) {
     state = RoomManager.getPlayerState(session, playerId);
   }

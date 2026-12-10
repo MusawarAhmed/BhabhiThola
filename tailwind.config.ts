@@ -8,6 +8,12 @@ const config: Config = {
   ],
   theme: {
     extend: {
+      fontFamily: {
+        display: ["var(--font-display)", "Georgia", "serif"],
+        serif: ["var(--font-display)", "Georgia", "serif"],
+        sans: ["var(--font-sans)", "system-ui", "sans-serif"],
+        mono: ["var(--font-mono)", "monospace"],
+      },
       colors: {
         casino: {
           felt: "#0b4d2c",
@@ -21,9 +27,9 @@ const config: Config = {
         },
       },
       boxShadow: {
-        gold: "0 0 15px rgba(212, 175, 55, 0.4)",
-        "gold-lg": "0 0 25px rgba(212, 175, 55, 0.6)",
-        card: "0 4px 12px rgba(0, 0, 0, 0.35)",
+        gold: "0 0 15px rgba(212, 175, 55, 0.35)",
+        "gold-lg": "0 0 28px rgba(212, 175, 55, 0.5)",
+        card: "0 6px 16px rgba(0, 0, 0, 0.45)",
         table: "inset 0 0 80px rgba(0, 0, 0, 0.8)",
       },
       backgroundImage: {

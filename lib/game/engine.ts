@@ -242,7 +242,7 @@ export function getNextClockwiseLead(
 }
 
 /**
- * Highly trained, strategic Bhabhi Thola Bot Engine
+ * Strategic Bhabhi Thola Bot Engine (Novice / Pro / Shark)
  */
 export function getSmartBotMove(
   botHand: Card[],
@@ -250,7 +250,9 @@ export function getSmartBotMove(
   suitLed: Suit | null,
   isFirstTrickOfGame: boolean,
   eligiblePlayersCount: number,
-  brokenSuits: Suit[] = []
+  brokenSuits: Suit[] = [],
+  difficulty: 'novice' | 'pro' | 'shark' = 'pro',
+  playedCardsHistory: Card[] = []
 ): Card {
   // 1. Mandatory Ace of Spades on game opening
   if (isFirstTrickOfGame && !suitLed) {
@@ -258,9 +260,41 @@ export function getSmartBotMove(
     if (aceOfSpades) return aceOfSpades;
   }
 
+  // Novice tier: plays simple, readable legal moves without card counting
+  if (difficulty === 'novice') {
+    if (!suitLed) {
+      const sorted = [...botHand].sort((a, b) => a.value - b.value);
+      return sorted[Math.min(sorted.length - 1, Math.floor(Math.random() * Math.min(3, sorted.length)))];
+    }
+    const matching = botHand.filter((c) => c.suit === suitLed).sort((a, b) => a.value - b.value);
+    if (matching.length > 0) {
+      return matching[Math.floor(Math.random() * matching.length)];
+    }
+    const high = [...botHand].sort((a, b) => b.value - a.value);
+    return high[0];
+  }
+
+  // Track cards seen so far (history + current trick + own hand) for Shark inference
+  const seenCardKeys = new Set<string>();
+  if (difficulty === 'shark') {
+    for (const c of playedCardsHistory) seenCardKeys.add(`${c.suit}-${c.rank}`);
+    for (const p of currentTrick) seenCardKeys.add(`${p.card.suit}-${p.card.rank}`);
+    for (const c of botHand) seenCardKeys.add(`${c.suit}-${c.rank}`);
+  }
+
+  const countUnseenHigherInSuit = (card: Card): number => {
+    let higher = 0;
+    for (let v = card.value + 1; v <= 14; v++) {
+      const rank = RANKS[v - 2];
+      if (!seenCardKeys.has(`${card.suit}-${rank}`)) {
+        higher++;
+      }
+    }
+    return higher;
+  };
+
   // 2. Bot is LEADING a new trick (suitLed === null)
   if (!suitLed) {
-    // Group bot's hand by suits
     const suitCounts = botHand.reduce<Record<Suit, Card[]>>(
       (acc, c) => {
         acc[c.suit].push(c);
@@ -269,24 +303,30 @@ export function getSmartBotMove(
       { SPADES: [], HEARTS: [], CLUBS: [], DIAMONDS: [] }
     );
 
-    // CRITICAL BHABHI RULE: NEVER lead a "broken" suit where opponents are known to be void!
-    // If a suit already resulted in a Thola, leading it invites an immediate penalty.
     const unbrokenSuits = Object.entries(suitCounts).filter(
       ([suit, cards]) => cards.length > 0 && !brokenSuits.includes(suit as Suit)
     );
 
+    if (difficulty === 'shark' && unbrokenSuits.length > 0) {
+      // Shark prefers leading a suit where higher cards are still out with opponents so it won't hold lead
+      unbrokenSuits.sort((a, b) => {
+        const aLowest = [...a[1]].sort((x, y) => x.value - y.value)[0];
+        const bLowest = [...b[1]].sort((x, y) => x.value - y.value)[0];
+        const aScore = a[1].length + countUnseenHigherInSuit(aLowest) * 1.5;
+        const bScore = b[1].length + countUnseenHigherInSuit(bLowest) * 1.5;
+        return bScore - aScore;
+      });
+      const targetCards = [...unbrokenSuits[0][1]].sort((a, b) => a.value - b.value);
+      return targetCards[0];
+    }
+
     if (unbrokenSuits.length > 0) {
-      // Pick the LONGEST unbroken suit (statistically safest, all opponents likely hold it)
       unbrokenSuits.sort((a, b) => b[1].length - a[1].length);
       const targetSuitCards = unbrokenSuits[0][1];
-
-      // Lead with the LOWEST card of this unbroken suit!
-      // This forces other players to play higher cards and win the trick, passing the lead away from the bot!
       const sortedLowToHigh = [...targetSuitCards].sort((a, b) => a.value - b.value);
       return sortedLowToHigh[0];
     }
 
-    // If all available suits have been broken, lead from the longest suit overall with the lowest card
     const availableSuits = Object.values(suitCounts).filter((cards) => cards.length > 0);
     availableSuits.sort((a, b) => b.length - a.length);
 
@@ -295,7 +335,6 @@ export function getSmartBotMove(
       return sorted[0];
     }
 
-    // Fallback: lowest card in hand
     return [...botHand].sort((a, b) => a.value - b.value)[0];
   }
 
@@ -313,39 +352,52 @@ export function getSmartBotMove(
 
     // Subcase A1: Someone already threw a Thola!
     if (hasTholaOccurred) {
-      // DANGER: whoever has the highest card of suitLed will receive the Thola!
-      // Bot must play a card LOWER than highestSuitInTrick if possible!
       const safeUnderCards = sortedMatching.filter((c) => c.value < highestSuitInTrick);
       if (safeUnderCards.length > 0) {
-        // Play the highest possible card that is STILL safe and under!
-        // This safely purges a high card from the bot's hand without getting penalized!
         return safeUnderCards[safeUnderCards.length - 1];
       }
-      // If forced to exceed or no choice, play lowest card
       return sortedMatching[0];
     }
 
     // Subcase A2: Trick 1 (no Thola possible) OR bot is the LAST player to play
     if (isFirstTrickOfGame || isLastPlayer) {
-      // Trick is 100% safe! Discard highest card safely
+      // Shark avoids winning a final trick if it only has 1 card left (Power Card trap)!
+      if (difficulty === 'shark' && botHand.length === 1) {
+        return sortedMatching[0];
+      }
       return sortedMatching[sortedMatching.length - 1];
     }
 
-    // Subcase A3: No Thola yet, but other players still have to play after the bot
-    // Playing too high is risky because an upcoming player might Thola the bot.
-    // If table already has a higher card than bot's highest, bot is safe under that card!
+    // Subcase A3: Safe under-play below table max
     const cardsBelowTableMax = sortedMatching.filter((c) => c.value < highestSuitInTrick);
     if (cardsBelowTableMax.length > 0) {
-      // Safe to dump highest card that is below the current leader
       return cardsBelowTableMax[cardsBelowTableMax.length - 1];
     }
 
-    // Otherwise, play lowest card to minimize Thola risk
+    // Shark checks if a mid-high card is guaranteed beaten by unseen cards in the suit
+    if (difficulty === 'shark') {
+      const safeByCounting = [...sortedMatching]
+        .reverse()
+        .find((c) => countUnseenHigherInSuit(c) >= 2 && c.value < 13);
+      if (safeByCounting) return safeByCounting;
+    }
+
     return sortedMatching[0];
   }
 
   // === SCENARIO B: Bot does NOT have the suit led -> THOLA HIT! ===
-  // Golden opportunity to purge the highest, most dangerous card in the hand!
+  // Shark prefers dumping singleton Aces/Kings in unbroken suits to escape future Thola traps
+  if (difficulty === 'shark') {
+    const sortedDanger = [...botHand].sort((a, b) => {
+      const aSuitCount = botHand.filter((x) => x.suit === a.suit).length;
+      const bSuitCount = botHand.filter((x) => x.suit === b.suit).length;
+      const aScore = a.value + (aSuitCount === 1 && a.value >= 11 ? 3 : 0);
+      const bScore = b.value + (bSuitCount === 1 && b.value >= 11 ? 3 : 0);
+      return bScore - aScore;
+    });
+    return sortedDanger[0];
+  }
+
   const dangerousHighCards = [...botHand].sort((a, b) => b.value - a.value);
   return dangerousHighCards[0];
 }

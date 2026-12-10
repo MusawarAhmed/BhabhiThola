@@ -2,10 +2,38 @@ import { neon } from '@neondatabase/serverless';
 import { drizzle } from 'drizzle-orm/neon-http';
 import * as schema from './schema';
 
-const connectionString = process.env.DATABASE_URL;
+const connectionString = process.env.DATABASE_URL?.trim();
+const isValidConnectionString = Boolean(
+  connectionString &&
+  !connectionString.includes('YOUR_PASSWORD') &&
+  connectionString.startsWith('postgres')
+);
 
-export const sql = connectionString ? neon(connectionString) : null;
-export const db = sql ? drizzle(sql, { schema }) : null;
+function initDbClients(url: string) {
+  const client = neon(url);
+  return {
+    sql: client,
+    db: drizzle(client, { schema }),
+  };
+}
+
+let sqlInstance: ReturnType<typeof initDbClients>['sql'] | null = null;
+let dbInstance: ReturnType<typeof initDbClients>['db'] | null = null;
+
+if (isValidConnectionString && connectionString) {
+  try {
+    const clients = initDbClients(connectionString);
+    sqlInstance = clients.sql;
+    dbInstance = clients.db;
+  } catch (err) {
+    console.warn('[AI Studio] Neon DB init failed — using in-memory fallback:', err);
+    sqlInstance = null;
+    dbInstance = null;
+  }
+}
+
+export let sql = sqlInstance;
+export let db = dbInstance;
 
 let tablesInitialized = false;
 
@@ -33,17 +61,6 @@ export async function ensureTablesExist() {
       );
     `;
 
-    // 2. Ensure all columns exist in case table was created earlier with fewer fields
-    try {
-      await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS guest_games_played INTEGER DEFAULT 0;`;
-      await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;`;
-      await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN DEFAULT false;`;
-      await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(50);`;
-      await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS email VARCHAR(255);`;
-      await sql`ALTER TABLE rooms ADD COLUMN IF NOT EXISTS state_json JSONB;`;
-      await sql`ALTER TABLE rooms ADD COLUMN IF NOT EXISTS players_data JSONB;`;
-    } catch {}
-
     await sql`
       CREATE TABLE IF NOT EXISTS rooms (
         id TEXT PRIMARY KEY,
@@ -58,10 +75,23 @@ export async function ensureTablesExist() {
         max_players INTEGER DEFAULT 4 NOT NULL,
         is_first_trick BOOLEAN DEFAULT true NOT NULL,
         logs JSONB DEFAULT '[]'::jsonb,
+        state_json JSONB,
+        players_data JSONB,
         created_at TIMESTAMP DEFAULT NOW() NOT NULL,
         updated_at TIMESTAMP DEFAULT NOW() NOT NULL
       );
     `;
+
+    // 2. Ensure all columns exist in case tables were created earlier with fewer fields
+    try {
+      await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS guest_games_played INTEGER DEFAULT 0;`;
+      await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;`;
+      await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN DEFAULT false;`;
+      await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(50);`;
+      await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS email VARCHAR(255);`;
+      await sql`ALTER TABLE rooms ADD COLUMN IF NOT EXISTS state_json JSONB;`;
+      await sql`ALTER TABLE rooms ADD COLUMN IF NOT EXISTS players_data JSONB;`;
+    } catch {}
 
     await sql`
       CREATE TABLE IF NOT EXISTS players (
@@ -99,7 +129,10 @@ export async function ensureTablesExist() {
     `;
     tablesInitialized = true;
   } catch (err) {
-    console.error('Failed to auto-ensure tables in Neon:', err);
+    console.warn('[AI Studio] Neon DB connection/auth failed — disabling DB and falling back to in-memory storage:', err);
+    sql = null;
+    db = null;
+    tablesInitialized = true;
   }
 }
 

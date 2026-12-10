@@ -60,6 +60,8 @@ export interface TrickResultBanner {
 }
 
 export type DeckType = 'single' | 'double';
+export type BotSpeed = 'fast' | 'normal' | 'relaxed';
+export type BotDifficulty = 'novice' | 'pro' | 'shark';
 
 export interface GameState {
   roomId: string;
@@ -76,12 +78,16 @@ export interface GameState {
   players: PlayerPublic[];
   myCards?: Card[];
   bhabhiPlayerId: string | null;
+  lastRoundBhabhiId?: string | null;
+  rematchReadyPlayerIds?: string[];
   logs: GameLogEntry[];
   chatMessages: ChatMessage[];
   isFirstTrickOfGame: boolean;
   trickResolving?: boolean;
   trickResultBanner?: TrickResultBanner | null;
   deckType?: DeckType;
+  botSpeed?: BotSpeed;
+  botDifficulty?: BotDifficulty;
   isDealing?: boolean;
   safePlayersOrder?: string[];
   brokenSuits?: Suit[];
@@ -97,6 +103,7 @@ export interface GameState {
 // WebSocket / Action Message Types
 export type ClientMessageType =
   | 'JOIN_ROOM'
+  | 'LEAVE_ROOM'
   | 'START_GAME'
   | 'PLAY_CARD'
   | 'RESET_GAME'
@@ -104,6 +111,8 @@ export type ClientMessageType =
   | 'SEND_CHAT'
   | 'SET_DECK_TYPE'
   | 'SET_MAX_PLAYERS'
+  | 'SET_TABLE_OPTIONS'
+  | 'TOGGLE_REMATCH_READY'
   | 'UPDATE_PROFILE'
   | 'START_NEXT_ROUND'
   | 'PING';
@@ -118,6 +127,9 @@ export interface ClientMessage {
   chatText?: string;
   deckType?: DeckType;
   maxPlayers?: number;
+  botSpeed?: BotSpeed;
+  botDifficulty?: BotDifficulty;
+  turnSecondsLimit?: number;
 }
 
 export type ServerMessageType =

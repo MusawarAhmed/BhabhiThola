@@ -12,6 +12,8 @@ export async function GET(req: Request) {
     return new Response('Missing roomId or playerId query parameters', { status: 400 });
   }
 
+  await RoomManager.ensureSession(roomId);
+
   const encoder = new TextEncoder();
   let cleanup: (() => void) | null = null;
 
@@ -20,18 +22,17 @@ export async function GET(req: Request) {
       const send = (msg: ServerMessage) => {
         try {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify(msg)}\n\n`));
-        } catch (e) {
+        } catch {
           // Stream closed
         }
       };
 
-      RoomManager.registerSseClient(roomId, playerId, send);
+      RoomManager.registerSseClient(roomId, playerId, send).catch(() => {});
 
       cleanup = () => {
         RoomManager.unregisterSseClient(roomId, playerId);
       };
 
-      // Keepalive ping every 15s
       const heartbeat = setInterval(() => {
         try {
           controller.enqueue(encoder.encode(': heartbeat\n\n'));
